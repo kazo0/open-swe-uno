@@ -20,6 +20,7 @@ from openswe.config import ENV
 from openswe.github.proxy import get_recorded_proxy_base_config, record_proxy_token_expiry
 from openswe.github.sandbox_access import SandboxGitHubAccess, workspace_token
 from openswe.sandboxes.handoff import complete_handoff
+from openswe.sandboxes.providers.docker import DockerSandbox
 from openswe.sandboxes.providers.langsmith import configure_sandbox_proxy, get_sandbox_proxy_config
 from openswe.sandboxes.providers.registry import SandboxGoneError, create_sandbox
 from openswe.sandboxes.state import (
@@ -167,6 +168,7 @@ async def _create_sandbox_with_proxy(
                 workspace_slug=workspace_slug,
                 base_proxy_config=proxy_config,
             )
+    _grant_docker_github(sandbox_backend, workspace_slug, github_proxy_repositories)
 
     if (
         record_stale_boot
@@ -217,6 +219,17 @@ async def _configure_proxy(
     await configure_sandbox_proxy(sandbox_id, access.token, **kwargs)
 
 
+def _grant_docker_github(
+    sandbox_backend: SandboxBackendProtocol,
+    workspace_slug: str | None,
+    repositories: Sequence[str] | None,
+) -> None:
+    """A docker sandbox has no proxy, so it mints its own token from the same source."""
+    backend = unwrap_sandbox_backend(sandbox_backend)
+    if isinstance(backend, DockerSandbox):
+        backend.use_github(lambda: workspace_token(workspace_slug, repositories=repositories))
+
+
 async def _refresh_github_proxy(
     sandbox_backend: SandboxBackendProtocol,
     *,
@@ -226,6 +239,7 @@ async def _refresh_github_proxy(
     workspace_slug: str | None = None,
 ) -> None:
     """Refresh managed proxy credentials for reused LangSmith sandboxes."""
+    _grant_docker_github(sandbox_backend, workspace_slug, github_proxy_repositories)
     if ENV.SANDBOX_TYPE.get() != "langsmith":
         return
 

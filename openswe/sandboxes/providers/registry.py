@@ -27,6 +27,7 @@ SANDBOX_FACTORIES: dict[str, tuple[str, str]] = {
     "runloop": ("openswe.sandboxes.providers.runloop", "create_runloop_sandbox"),
     "e2b": ("openswe.sandboxes.providers.e2b", "create_e2b_sandbox"),
     "local": ("openswe.sandboxes.providers.local", "create_local_sandbox"),
+    "docker": ("openswe.sandboxes.providers.docker", "create_docker_sandbox"),
 }
 
 # Providers whose SDKs live in an optional dependency group rather than the base
@@ -82,7 +83,7 @@ async def create_sandbox(
     """Create or reconnect to a sandbox using the configured provider.
 
     The provider is selected via the SANDBOX_TYPE environment variable.
-    Supported values: langsmith (default), daytona, modal, runloop, e2b, local.
+    Supported values: langsmith (default), daytona, modal, runloop, e2b, local, docker.
 
     langsmith and modal provision natively async. local stays on
     ``asyncio.to_thread`` because ``LocalShellBackend`` setup performs synchronous
@@ -134,6 +135,8 @@ def validate_sandbox_startup_config() -> None:
         # Import eagerly so a missing optional extra fails at boot, not on the
         # first sandbox creation.
         _load_sandbox_factory(sandbox_type)
+    if sandbox_type == "docker" and not ENV.DOCKER_SANDBOX_IMAGE.optional():
+        raise ValueError("SANDBOX_TYPE=docker needs DOCKER_SANDBOX_IMAGE")
     if sandbox_type == "langsmith":
         from openswe.sandboxes.providers.langsmith import LangSmithProvider
 

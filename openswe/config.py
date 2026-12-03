@@ -402,7 +402,7 @@ ENV.var("OPEN_SWE_MODEL_CALL_TIMEOUT_SECONDS", "Cap on a single model call.")
 # --- Sandboxes ---------------------------------------------------------------------------------
 ENV.var(
     "SANDBOX_TYPE",
-    "Sandbox provider: langsmith, modal, daytona, runloop, e2b or local.",
+    "Sandbox provider: langsmith, modal, daytona, runloop, e2b, local or docker.",
     default="langsmith",
 )
 ENV.var("DEFAULT_SANDBOX_SNAPSHOT_FS_CAPACITY_BYTES", "Root filesystem size for new sandboxes.")
@@ -463,6 +463,17 @@ ENV.var(
 ENV.var("E2B_API_KEY", "E2B API key.", secret=True)
 ENV.var("E2B_TEMPLATE", "E2B template new sandboxes boot from.")
 ENV.var("RUNLOOP_API_KEY", "Runloop API key.", secret=True)
+ENV.var("DOCKER_SANDBOX_IMAGE", "Image the docker provider runs one container per thread from.")
+ENV.var(
+    "DOCKER_SANDBOX_ENV",
+    "Comma-separated names of server environment variables passed into docker sandboxes.",
+    default="",
+)
+ENV.var(
+    "DOCKER_SANDBOX_RUN_ARGS",
+    "Extra `docker run` arguments for docker sandboxes, shell-quoted (volumes, limits, network).",
+    default="",
+)
 
 # --- Desktop, local auth and debugging -------------------------------------------------------
 ENV.var(

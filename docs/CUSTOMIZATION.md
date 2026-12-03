@@ -63,8 +63,19 @@ Set the `SANDBOX_TYPE` environment variable to switch providers. Each provider h
 | `e2b` | `openswe/sandboxes/providers/e2b.py` | `E2B_API_KEY`, `SANDBOX_TYPE="e2b"`, optional `E2B_TEMPLATE` |
 | `modal` | `openswe/sandboxes/providers/modal.py` | Modal credentials, `SANDBOX_TYPE="modal"` |
 | `local` | `openswe/sandboxes/providers/local.py` | None (no isolation — development only), `SANDBOX_TYPE="local"` |
+| `docker` | `openswe/sandboxes/providers/docker.py` | `DOCKER_SANDBOX_IMAGE`, `SANDBOX_TYPE="docker"`, optional `DOCKER_SANDBOX_ENV`, `DOCKER_SANDBOX_RUN_ARGS` |
 
 > **Warning**: `local` runs commands directly on your host with no sandboxing. Only use for local development with human-in-the-loop enabled.
+
+### Docker sandboxes on your own machine
+
+`docker` runs one container per thread from `DOCKER_SANDBOX_IMAGE` on the Docker Engine of the machine running the server, so the server needs the `docker` CLI and access to the engine. Keep the server, Postgres, and Redis bound to loopback: containers can reach the host's other interfaces.
+
+- **Environment.** A container gets only the server variables named in `DOCKER_SANDBOX_ENV`, such as a license key a build needs. `DOCKER_SANDBOX_RUN_ARGS` adds `docker run` arguments, for example `-v openswe-nuget:/home/developer/.nuget/packages --cpus=8 --memory=16g`.
+- **GitHub.** Each run mints the same short-lived installation token a LangSmith sandbox gets (installation-wide unless the thread is narrowed to repositories) and refreshes it before it expires. It reaches commands as `GH_TOKEN` and a git `http.extraheader` in their environment, never the container's disk. There is no proxy, so a command can read it: install the GitHub App only on repositories the agent may touch.
+- **Network.** Containers join Docker's default bridge, so they can reach your local network. Pass a restricted `--network` in `DOCKER_SANDBOX_RUN_ARGS` to limit that.
+- **Image.** It needs `bash`, coreutils `timeout`, `python3`, `git`, and `gh`, and a writable `WORKDIR` of `/workspace`. The image is the snapshot: workspace setup and update scripts, snapshot capture, and signed sandbox file downloads are LangSmith-only. Preload a repository at `/workspace/<name>` for its `.agents/skills` and `.claude/skills` to load, and rebuild it on a schedule. [`examples/docker-sandbox/Dockerfile`](../examples/docker-sandbox/Dockerfile) layers one on a repository's dev container image.
+- **Cleanup.** Containers carry the `openswe.sandbox=1` label and nothing removes them. A stopped container restarts on its next command; a removed one is replaced with a fresh box, losing uncommitted work. For example, nightly `docker ps -q --filter label=openswe.sandbox=1 | xargs -r docker stop` and weekly `docker container prune -f --filter label=openswe.sandbox=1 --filter until=168h`.
 
 The third-party provider SDKs (`daytona`, `modal`, `runloop`, `e2b`) are optional dependency groups, so a base install only carries the default langsmith and local providers. Selecting one of these providers requires installing its extra — e.g. `uv sync --extra sandbox-e2b` — or all of them with `--extra sandbox-providers`; startup validation fails fast with the install command if it's missing.
 
