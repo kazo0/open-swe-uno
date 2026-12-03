@@ -40,6 +40,8 @@ class ThreadSettings(TypedDict, total=False):
     requested_model: str | None
     routing_models: dict[str, ThreadModel]
     repo_instructions: str | None
+    # Fixed at the first run, when skills are scanned, so later runs scope to the same sources.
+    skills_repo: str | None
 
 
 _THREAD_SETTINGS_ADAPTER = TypeAdapter(ThreadSettings)

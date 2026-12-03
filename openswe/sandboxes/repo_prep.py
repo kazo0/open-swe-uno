@@ -17,11 +17,11 @@ from collections.abc import Sequence
 
 from deepagents.backends.protocol import SandboxBackendProtocol
 
+from openswe.sandboxes.paths import REPO_SKILL_DIRS
+
 logger = logging.getLogger(__name__)
 
 CLONE_TIMEOUT_SECONDS = 240
-
-DEFAULT_SKILL_DIRS = (".agents/skills", ".claude/skills")
 
 TRUSTED_SKILLS_DIRNAME = ".review-skills"
 
@@ -121,7 +121,7 @@ async def materialize_trusted_skills(
     *,
     repo_dir: str,
     trusted_ref: str,
-    skill_dirs: Sequence[str] = DEFAULT_SKILL_DIRS,
+    skill_dirs: Sequence[str] = REPO_SKILL_DIRS,
 ) -> list[str]:
     """Extract skill dirs from ``trusted_ref`` into a path outside the checkout.
 

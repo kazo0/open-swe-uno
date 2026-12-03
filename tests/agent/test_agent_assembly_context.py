@@ -77,6 +77,56 @@ async def test_public_agent_excludes_personal_skills_and_tools(saved_thread_scop
 
 
 @pytest.mark.asyncio
+async def test_repository_skills_stay_scoped_to_the_first_runs_repository():
+    from openswe.middleware import WorkspaceSkillsMiddleware
+
+    repo_sources = [
+        "/workspace/studio.live/.agents/skills/",
+        "/workspace/studio.live/.claude/skills/",
+    ]
+    first_run = _base_config()
+    first_run["configurable"]["repo"] = {"owner": "unoplatform", "name": "studio.live"}
+    with (
+        patch("openswe.server._mcp_tools_for", new_callable=AsyncMock, return_value=[]),
+        patch(
+            "openswe.server._resolve_repo_custom_instructions",
+            new_callable=AsyncMock,
+            return_value=None,
+        ),
+        patch("openswe.server.store_thread_settings", new_callable=AsyncMock) as store,
+    ):
+        captured = await _capture_create_deep_agent_kwargs(first_run)
+    assert captured["skills"] == [
+        *repo_sources,
+        "/skills/",
+        "/organization-skills/",
+        "/bundled-skills/",
+    ]
+    assert any(
+        isinstance(item, WorkspaceSkillsMiddleware) and item.sources == captured["skills"]
+        for item in cast(list[object], captured["middleware"])
+    )
+    stored = store.await_args.args[2]
+    assert stored["skills_repo"] == "studio.live"
+
+    # Skills are scanned only once, so a follow-up naming no repository must keep the
+    # same sources, or the scope would drop the skills the first run loaded.
+    with patch("openswe.server._mcp_tools_for", new_callable=AsyncMock, return_value=[]):
+        followup = await _capture_create_deep_agent_kwargs(_base_config(), thread_settings=stored)
+    assert followup["skills"] == captured["skills"]
+
+    # A continuation copies its source thread's settings, `model_id` included, before
+    # its own first run; the repository must still resolve.
+    continued = {key: value for key, value in stored.items() if key != "skills_repo"}
+    with (
+        patch("openswe.server._mcp_tools_for", new_callable=AsyncMock, return_value=[]),
+        patch("openswe.server.store_thread_settings", new_callable=AsyncMock),
+    ):
+        continuation = await _capture_create_deep_agent_kwargs(first_run, thread_settings=continued)
+    assert continuation["skills"] == captured["skills"]
+
+
+@pytest.mark.asyncio
 async def test_binary_content_is_offloaded_to_a_thread_scoped_store():
     from deepagents.backends.store import StoreBackend
     from deepagents.middleware.filesystem import FilesystemMiddleware

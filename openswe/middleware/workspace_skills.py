@@ -1,4 +1,9 @@
-"""Exclude personal skill context retained by public thread checkpoints."""
+"""Scope skill context to this run's own sources.
+
+A checkpoint can keep skills from another run's sources, such as a personal skill on
+a thread that turned public. Load errors are hidden from the model because a missing
+repository skill directory is the normal case, and the model cannot fix a store error.
+"""
 
 from collections.abc import Awaitable, Callable
 from typing import Any, cast

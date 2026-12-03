@@ -15,6 +15,20 @@ logger = logging.getLogger(__name__)
 _WORK_DIR_CACHE_ATTR = "_open_swe_resolved_work_dir"
 _PROVIDER_ATTR_NAMES = ("sandbox", "_sandbox", "_backend")
 WORKSPACE_DIR = "/workspace"
+REPO_SKILL_DIRS = (".agents/skills", ".claude/skills")
+
+
+def repo_skill_sources(repo_name: str | None) -> list[str]:
+    """Skill sources inside the workspace image's checkout of ``repo_name``.
+
+    Skills are scanned once, at a thread's first run, so only a checkout the image
+    preloads contributes; a repository cloned later in the run does not.
+    """
+    if not repo_name:
+        return []
+    return [
+        f"{posixpath.join(WORKSPACE_DIR, repo_name, skill_dir)}/" for skill_dir in REPO_SKILL_DIRS
+    ]
 
 
 def _is_local_checkout(sandbox_backend: SandboxBackendProtocol) -> bool:

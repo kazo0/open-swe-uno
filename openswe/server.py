@@ -171,7 +171,7 @@ from openswe.sandboxes.lifecycle import (
     get_cached_sandbox_backend,
     take_stale_boot,
 )
-from openswe.sandboxes.paths import resolve_sandbox_work_dir
+from openswe.sandboxes.paths import repo_skill_sources, resolve_sandbox_work_dir
 from openswe.sandboxes.providers.langsmith import service_identity_jwks_url
 from openswe.sandboxes.read_only_backend import ReadOnlyBackend
 from openswe.sandboxes.retry import SANDBOX_ATTACH_MAX_ELAPSED, retry_transient_sandbox_errors
@@ -1577,13 +1577,24 @@ async def build_agent(config: RunnableConfig, *, tool_surface: ToolSurface | Non
     sender_draft_prs = profile_draft_prs(sender_profile)
     configurable["draft_prs"] = sender_draft_prs
     cfg.draft_prs = sender_draft_prs
-    if isinstance(thread_settings.get("model_id"), str):
+    instructions_stored = isinstance(thread_settings.get("model_id"), str)
+    # Keyed on its own presence: a continuation or a model switch can store
+    # `model_id` before this thread's first run.
+    skills_repo_stored = "skills_repo" in thread_settings
+    default_repo = None
+    if not (instructions_stored and skills_repo_stored):
+        async with aphase(thread_id, "factory.default_repo"):
+            default_repo = await _resolve_prompt_default_repo(cfg)
+    if instructions_stored:
         repo_instructions = thread_settings.get("repo_instructions")
     else:
         async with aphase(thread_id, "factory.repo_instructions"):
-            repo_instructions = await _resolve_repo_custom_instructions(
-                await _resolve_prompt_default_repo(cfg)
-            )
+            repo_instructions = await _resolve_repo_custom_instructions(default_repo)
+    skills_repo = (
+        thread_settings.get("skills_repo")
+        if skills_repo_stored
+        else (default_repo or {}).get("name") or None
+    )
     # Stored before the Fable gate so a deployment-wide toggle still applies on
     # every run rather than being frozen into the thread.
     resolved_settings: ThreadSettings = {
@@ -1598,6 +1609,7 @@ async def build_agent(config: RunnableConfig, *, tool_surface: ToolSurface | Non
             for route, (routed_model_id, effort) in routing_defaults.items()
         },
         "repo_instructions": repo_instructions,
+        "skills_repo": skills_repo,
     }
     if not local_run and (
         settings_changed or {**thread_settings, **resolved_settings} != thread_settings
@@ -1897,6 +1909,8 @@ async def build_agent(config: RunnableConfig, *, tool_surface: ToolSurface | Non
         if credential_login:
             skill_routes[USER_SKILLS_ROUTE] = skills_backend(credential_login)
             skill_sources.insert(0, USER_SKILLS_ROUTE)
+        # First, so a repository skill never shadows a personal, organization, or bundled one.
+        skill_sources[:0] = repo_skill_sources(skills_repo)
         # Offloaded images live in PostgreSQL so they can be read without the sandbox.
         skill_routes[BLOBS_ROUTE] = StoreBackend(
             store=ThreadBlobs(thread_id),
@@ -2000,9 +2014,9 @@ async def build_agent(config: RunnableConfig, *, tool_surface: ToolSurface | Non
         **title_model_kwargs,
     )
     workspace_skills = (
-        WorkspaceSkillsMiddleware(backend=agent_backend, sources=skill_sources)
-        if credential_login is None and not local_run
-        else None
+        None
+        if local_run
+        else WorkspaceSkillsMiddleware(backend=agent_backend, sources=skill_sources)
     )
     async with aphase(thread_id, "factory.graph_assembly"):
         graph = create_deep_agent(
