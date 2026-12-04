@@ -116,7 +116,8 @@ fi
 step "Sandbox network and firewall"
 docker network inspect "$NETWORK" >/dev/null 2>&1 ||
   docker network create --subnet "$SUBNET" -o com.docker.network.bridge.name="$BRIDGE" "$NETWORK"
-install -m 755 /dev/stdin /usr/local/sbin/openswe-sandbox-firewall <<EOF
+# Not `install /dev/stdin`: Ubuntu 26.04's uutils install fails when the target exists.
+cat >/usr/local/sbin/openswe-sandbox-firewall <<EOF
 #!/bin/sh
 # Sandboxes reach the internet, never this machine, each other, or private networks.
 # INPUT covers this machine's own services on any of its addresses; DOCKER-USER covers
@@ -130,6 +131,7 @@ for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10;
   rule DOCKER-USER -i $BRIDGE -d "\$net" -j DROP
 done
 EOF
+chmod 755 /usr/local/sbin/openswe-sandbox-firewall
 cat >/etc/systemd/system/openswe-sandbox-firewall.service <<EOF
 [Unit]
 Description=Firewall rules for Open SWE sandboxes
@@ -146,7 +148,7 @@ WantedBy=docker.service
 EOF
 
 step "Nightly sandbox cleanup"
-install -m 755 /dev/stdin /usr/local/sbin/openswe-sandbox-cleanup <<'EOF'
+cat >/usr/local/sbin/openswe-sandbox-cleanup <<'EOF'
 #!/bin/sh
 # Stops every sandbox, killing any command still running in one; the next command
 # restarts it. Removes sandboxes created (not idle) over a week ago, losing their
@@ -155,6 +157,7 @@ docker ps -q --filter label=openswe.sandbox=1 | xargs -r docker stop
 docker container prune -f --filter label=openswe.sandbox=1 --filter until=168h
 docker image prune -f
 EOF
+chmod 755 /usr/local/sbin/openswe-sandbox-cleanup
 cat >/etc/systemd/system/openswe-sandbox-cleanup.service <<EOF
 [Unit]
 Description=Stop and prune Open SWE sandboxes
