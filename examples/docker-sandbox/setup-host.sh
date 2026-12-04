@@ -13,6 +13,8 @@
 #
 # The server listens on loopback only. OPENSWE_URL=http://<name>:2024 serves it to the LAN
 # at that address instead; anyone who reaches /auth/dev-login acts on GitHub as the gh login.
+# Behind a reverse proxy, set OPENSWE_URL to the proxy's address and OPENSWE_ALLOW_FROM to
+# the proxy's IP, so nothing else can reach port 2024 around the proxy's login.
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
 : "${GH_TOKEN:?export GH_TOKEN and pass --preserve-env=GH_TOKEN to sudo}"
@@ -21,6 +23,7 @@ OPENSWE_REF=${OPENSWE_REF:-main}
 OPENSWE_URL=${OPENSWE_URL:-}
 LISTEN_HOST=127.0.0.1
 [ -z "$OPENSWE_URL" ] || LISTEN_HOST=0.0.0.0
+OPENSWE_ALLOW_FROM=${OPENSWE_ALLOW_FROM:-}
 SERVICE_USER=${SERVICE_USER:-openswe}
 SANDBOX_IMAGE=${SANDBOX_IMAGE:-openswe-studiolive}
 SANDBOX_REPO=${SANDBOX_REPO:-unoplatform/studio.live}
@@ -122,6 +125,7 @@ set -e
 iptables -nL DOCKER-USER >/dev/null || { echo "no DOCKER-USER chain: is Docker using iptables?" >&2; exit 1; }
 rule() { iptables -C "\$@" 2>/dev/null || iptables -I "\$@"; }
 rule INPUT -i $BRIDGE -j DROP
+${OPENSWE_ALLOW_FROM:+rule INPUT -p tcp --dport 2024 ! -i lo ! -s $OPENSWE_ALLOW_FROM -j DROP}
 for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10; do
   rule DOCKER-USER -i $BRIDGE -d "\$net" -j DROP
 done
@@ -224,6 +228,8 @@ fi
 
 systemctl daemon-reload
 systemctl enable --now openswe-sandbox-firewall.service openswe-sandbox-cleanup.timer
+# Apply rules added since the service last ran; restarting it would also restart openswe.
+/usr/local/sbin/openswe-sandbox-firewall
 systemctl enable openswe.service
 if [ -n "${NGROK_DOMAIN:-}" ]; then systemctl enable openswe-tunnel.service; fi
 
