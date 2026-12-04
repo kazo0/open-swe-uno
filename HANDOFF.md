@@ -90,7 +90,6 @@ How the docker sandbox works is in `docs/CUSTOMIZATION.md`, under "Docker sandbo
 - **Uno licence:** which factory account to use.
 - **NuGet:** credentials for the private NuGet feed.
 - **Approval gate:** whether the factory needs a human to approve before it starts implementing (from the SDLC plan). The board can be that gate: nothing starts until a card is moved to "Ready".
-- **Board details:** the project number and the names of its status columns.
 
 ## Known limits
 
@@ -106,15 +105,19 @@ How the docker sandbox works is in `docs/CUSTOMIZATION.md`, under "Docker sandbo
 
 ## Board automation
 
-Create it in the dashboard under Automations: a schedule trigger every 15 minutes, with the repo set to the one the board's issues live in. Prompt, with the project number and column names filled in:
+The board is Steve's private project `steve-swe`, https://github.com/users/kazo0/projects/2 (project 2, owner `kazo0`). Its Status options are "Todo", "In Progress" and "Done", so anything put in "Todo" gets picked up. GitHub's built-in project workflows move an item to "Done" when its issue closes, which the pull request does when it merges.
+
+Create it in the dashboard under Automations: a schedule trigger every 15 minutes. Prompt:
 
 ```
-Check GitHub project <N> owned by @me with `gh project item-list <N> --owner "@me" --format json`.
-Take the first item whose Status is "Ready" and which is an issue. If there is none, stop and do nothing else.
-Claim it before anything else: set its Status to "In progress" with `gh project item-edit` (look up the field and option ids with `gh project field-list <N> --owner "@me" --format json`), so a later run doesn't pick it up again.
-Then implement the issue: read it and its comments, follow the repository's own agent instructions and skills, build, test, verify the app on Skia desktop with the uno-desktop-qa skill when the change is visible, and open a pull request that closes the issue.
-When the pull request is open, set the item's Status to "In review". If you can't finish, comment on the issue with what's blocking and leave its Status at "In progress", so it isn't retried every tick.
+Check GitHub project 2 owned by kazo0 with `gh project item-list 2 --owner kazo0 --format json`.
+Take the first item whose status is "Todo" and whose content is an issue. If there is none, stop and do nothing else.
+Claim it before anything else: set its Status to "In Progress" with `gh project item-edit`, so a later run doesn't pick it up again. Get the project id from `gh project view 2 --owner kazo0 --format json`, and the Status field and option ids from `gh project field-list 2 --owner kazo0 --format json`.
+Then implement the issue in its repository: read it and its comments, follow the repository's own agent instructions and skills, build, test, verify the app on Skia desktop with the uno-desktop-qa skill when the change is visible, and open a pull request that closes the issue.
+If you can't finish, comment on the issue with what's blocking and leave its Status at "In Progress", so it isn't retried every tick.
 ```
+
+"In Progress" therefore covers both work under way and a pull request waiting for review. A "Ready" column (an approval gate separate from "Todo") or an "In Review" column would split those, if wanted.
 
 ## shelby
 
