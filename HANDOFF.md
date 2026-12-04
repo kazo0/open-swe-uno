@@ -105,14 +105,14 @@ How the docker sandbox works is in `docs/CUSTOMIZATION.md`, under "Docker sandbo
 
 ## Board automation
 
-The board is Steve's private project `steve-swe`, https://github.com/users/kazo0/projects/2 (project 2, owner `kazo0`). Its Status options are "Todo", "In Progress" and "Done", so anything put in "Todo" gets picked up. GitHub's built-in project workflows move an item to "Done" when its issue closes, which the pull request does when it merges.
+The board is `steve-swe`, a private project in the unoplatform organization: https://github.com/orgs/unoplatform/projects/159 (project 159, owner `unoplatform`). Its items are issues in unoplatform repositories, so the factory's pull requests go there, as Steve. Its Status options are "Todo", "In Progress" and "Done", so anything put in "Todo" gets picked up. GitHub's built-in project workflows move an item to "Done" when its issue closes, which the pull request does when it merges.
 
 Create it in the dashboard under Automations: a schedule trigger every 15 minutes. Prompt:
 
 ```
-Check GitHub project 2 owned by kazo0 with `gh project item-list 2 --owner kazo0 --format json`.
+Check GitHub project 159 owned by unoplatform with `gh project item-list 159 --owner unoplatform --format json`.
 Take the first item whose status is "Todo" and whose content is an issue. If there is none, stop and do nothing else.
-Claim it before anything else: set its Status to "In Progress" with `gh project item-edit`, so a later run doesn't pick it up again. Get the project id from `gh project view 2 --owner kazo0 --format json`, and the Status field and option ids from `gh project field-list 2 --owner kazo0 --format json`.
+Claim it before anything else: set its Status to "In Progress" with `gh project item-edit`, so a later run doesn't pick it up again. Get the project id from `gh project view 159 --owner unoplatform --format json`, and the Status field and option ids from `gh project field-list 159 --owner unoplatform --format json`.
 Then implement the issue in its repository: read it and its comments, follow the repository's own agent instructions and skills, build, test, verify the app on Skia desktop with the uno-desktop-qa skill when the change is visible, and open a pull request that closes the issue.
 If you can't finish, comment on the issue with what's blocking and leave its Status at "In Progress", so it isn't retried every tick.
 ```
