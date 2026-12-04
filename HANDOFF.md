@@ -36,7 +36,7 @@ How the docker sandbox works is in `docs/CUSTOMIZATION.md`, under "Docker sandbo
   - the factory's pull requests are authored by him, so he can't approve them himself.
 - **Trigger:** polling Steve's personal GitHub project board, because GitHub sends no webhooks for a personal account's projects. A scheduled dashboard automation does it (see "Board automation" below).
 - **Tunnel:** none. With no webhooks, nothing needs to reach shelby from outside. `setup-host.sh` still sets up ngrok when `NGROK_DOMAIN` is given.
-- **Dashboard:** reached over `ssh -L 2024:127.0.0.1:2024`, signing in at `/auth/dev-login` as the `gh` login. `ALLOWED_GITHUB_USERS` must name that login: with it empty, nobody can sign in.
+- **Dashboard:** https://openswe.kazo0.duckdns.org, through the SWAG reverse proxy on peter (192.168.1.152), like Steve's other SWAG services: public, behind SWAG's `.htpasswd` login, with SWAG's fail2ban jails. The proxy's password is the only thing guarding it, because `/auth/dev-login` signs anyone who reaches it in as the `gh` login. shelby runs with `OPENSWE_URL=https://openswe.kazo0.duckdns.org OPENSWE_ALLOW_FROM=192.168.1.152`, so its port 2024 only accepts peter; pass both on every re-run of `setup-host.sh`. The SWAG config is `~/.config/appdata/swag/nginx/proxy-confs/openswe.subdomain.conf` on peter. `ALLOWED_GITHUB_USERS` must name the `gh` login: with it empty, nobody can sign in.
 - **Uno licence:** sandboxes get `UNO_STUDIO_API_KEY` through `DOCKER_SANDBOX_ENV`.
   - It must come from a factory account, not a personal one, and must never be baked into an image.
   - For local tests, generate one with `../studio.live/scripts/generate-uno-studio-api-key.sh`.
