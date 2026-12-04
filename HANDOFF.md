@@ -40,6 +40,8 @@ How the docker sandbox works is in `docs/CUSTOMIZATION.md`, under "Docker sandbo
 - **Uno licence:** sandboxes get `UNO_STUDIO_API_KEY` through `DOCKER_SANDBOX_ENV`.
   - It must come from a factory account, not a personal one, and must never be baked into an image.
   - For local tests, generate one with `../studio.live/scripts/generate-uno-studio-api-key.sh`.
+  - The key spans several lines and contains `"`, so in `.env` it must be in single quotes. In double quotes, `docker compose` can't read `.env` and `openswe.service` fails to start.
+  - shelby currently runs with Steve's personal key (2026-12-04), as a stopgap until a factory account exists.
 
 ## Tested in WSL Docker (29.2.1)
 
