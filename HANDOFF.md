@@ -31,7 +31,12 @@ How the docker sandbox works is in `docs/CUSTOMIZATION.md`, under "Docker sandbo
   - The toolchain stays in the image. Only the NuGet cache is shared between sandboxes.
   - A slim image of about 3–4 GB was offered as a later option.
 - **Dropped from the dev container:** `--privileged`, KVM, the mount of the personal licence folder and the SSH key mount. Desktop QA doesn't need any of them.
-- **Tunnel:** ngrok, limited to `/webhooks/*`. This is the default; the user didn't pick.
+- **GitHub identity (2026-12-04):** no GitHub App and no Slack app. The service user's own `gh` login, as Steve's personal account, is the factory's GitHub identity: under `langgraph dev`, wherever a GitHub App token is wanted, the `gh` CLI's token is used instead (`openswe/github/app.py`). Steve chose his own account over a separate bot account, knowing:
+  - the agent can read that token in a sandbox, and it reaches every repo he can write to;
+  - the factory's pull requests are authored by him, so he can't approve them himself.
+- **Trigger:** polling Steve's personal GitHub project board, because GitHub sends no webhooks for a personal account's projects. A scheduled dashboard automation does it (see "Board automation" below).
+- **Tunnel:** none. With no webhooks, nothing needs to reach shelby from outside. `setup-host.sh` still sets up ngrok when `NGROK_DOMAIN` is given.
+- **Dashboard:** reached over `ssh -L 2024:127.0.0.1:2024`, signing in at `/auth/dev-login` as the `gh` login. `ALLOWED_GITHUB_USERS` must name that login: with it empty, nobody can sign in.
 - **Uno licence:** sandboxes get `UNO_STUDIO_API_KEY` through `DOCKER_SANDBOX_ENV`.
   - It must come from a factory account, not a personal one, and must never be baked into an image.
   - For local tests, generate one with `../studio.live/scripts/generate-uno-studio-api-key.sh`.
@@ -60,7 +65,9 @@ How the docker sandbox works is in `docs/CUSTOMIZATION.md`, under "Docker sandbo
   - the systemd services, including `langgraph dev` running unattended;
   - ngrok.
 - **A full Open SWE run with `SANDBOX_TYPE=docker`:** a webhook leading to the agent cloning, building, running QA and pushing has never happened.
-- **The real GitHub path:** pushing, and using a GitHub App installation token. Only reads with a personal token were tested.
+- **The real GitHub path:** pushing and opening pull requests as the `gh` login. Only reads with a personal token were tested.
+- **The board automation:** never run. Scheduled jobs do run under `langgraph dev` (the in-memory runtime starts LangGraph's cron scheduler), but no automation has fired on one yet.
+- **The dashboard build:** it builds and writes `ui/.output/public/_shell.html` (the file the server needs before it serves the dashboard) on Windows and on plain Ubuntu 24.04 in WSL. In an `ubuntu:24.04` Docker container the prerender fails with `ECONNREFUSED 127.0.0.1:3000` and the build still exits 0, so `setup-host.sh` stops if that file is missing.
 
 ## Next steps
 
@@ -68,24 +75,20 @@ How the docker sandbox works is in `docs/CUSTOMIZATION.md`, under "Docker sandbo
    ```
    export GH_TOKEN=$(gh auth token)
    sudo --preserve-env=GH_TOKEN OPENSWE_REPO=https://github.com/kazo0/open-swe-uno \
-     OPENSWE_REF=feat/uno-factory-repo-skills NGROK_DOMAIN=<name>.ngrok-free.dev bash setup-host.sh
+     OPENSWE_REF=feat/uno-factory-repo-skills bash setup-host.sh
    ```
-2. **Fill in `/opt/openswe/open-swe/.env`** (docs/DEVELOPMENT.md, step 5):
-   - a new GitHub App and a new Slack app for this deployment;
-   - a model key;
-   - `UNO_STUDIO_API_KEY` from the factory account.
-
-   Then:
-   - add the ngrok authtoken;
-   - run `sudo systemctl start openswe openswe-tunnel`.
-3. **First end-to-end run** on a test Uno app, then on studio.live.
-4. **Fix two studio.live skills whose frontmatter isn't valid YAML:** `studio-live-playwright` (an unquoted `: ` in its description) and `studio-live-roadmap-readme`.
+2. **Fill in `/opt/openswe/open-swe/.env`** (docs/DEVELOPMENT.md, step 5): a model key and `UNO_STUDIO_API_KEY` from the factory account. Leave every GitHub App and Slack setting empty. The script already sets `ALLOWED_GITHUB_USERS`.
+3. **Log the service user in to GitHub:** `sudo -u openswe -H gh auth login -s project`. The `project` scope lets it read and move board items.
+4. **Start it:** `sudo systemctl start openswe`, then open the dashboard through the SSH tunnel.
+5. **Create the board automation** in the dashboard (below), then try it on a test Uno app before studio.live.
+6. **Fix two studio.live skills whose frontmatter isn't valid YAML:** `studio-live-playwright` (an unquoted `: ` in its description) and `studio-live-roadmap-readme`.
 
 ## Waiting on the user
 
 - **Uno licence:** which factory account to use.
 - **NuGet:** credentials for the private NuGet feed.
-- **Approval gate:** whether the factory needs a human to approve before it starts implementing (from the SDLC plan).
+- **Approval gate:** whether the factory needs a human to approve before it starts implementing (from the SDLC plan). The board can be that gate: nothing starts until a card is moved to "Ready".
+- **Board details:** the project number and the names of its status columns.
 
 ## Known limits
 
@@ -96,7 +99,20 @@ How the docker sandbox works is in `docs/CUSTOMIZATION.md`, under "Docker sandbo
 - **`langgraph dev`:**
   - Thread state lives in `.langgraph_api` in the working folder; never `git clean` it.
   - Runs in progress during a restart are lost.
-  - If any GitHub App setting is missing, it falls back to the `gh` CLI's login. That's why the service user has no `gh` login and `.env` never holds `GH_TOKEN`.
+  - If any GitHub App setting is missing, it uses the `gh` CLI's login. That's now how the factory authenticates. Never set `GH_TOKEN` in `.env`; log the service user in with `gh` instead.
+- **Board automation:** an automation run carries no user, so its agent can't use `start_thread` (that tool needs `github_login` or `user_email` in the run's config). Each run therefore implements the issue it claims itself. Every automation run gets a fresh thread, so that's still one thread per issue. Every tick costs a model call, even when the board has nothing ready.
+
+## Board automation
+
+Create it in the dashboard under Automations: a schedule trigger every 15 minutes, with the repo set to the one the board's issues live in. Prompt, with the project number and column names filled in:
+
+```
+Check GitHub project <N> owned by @me with `gh project item-list <N> --owner "@me" --format json`.
+Take the first item whose Status is "Ready" and which is an issue. If there is none, stop and do nothing else.
+Claim it before anything else: set its Status to "In progress" with `gh project item-edit` (look up the field and option ids with `gh project field-list <N> --owner "@me" --format json`), so a later run doesn't pick it up again.
+Then implement the issue: read it and its comments, follow the repository's own agent instructions and skills, build, test, verify the app on Skia desktop with the uno-desktop-qa skill when the change is visible, and open a pull request that closes the issue.
+When the pull request is open, set the item's Status to "In review". If you can't finish, comment on the issue with what's blocking and leave its Status at "In progress", so it isn't retried every tick.
+```
 
 ## shelby
 
