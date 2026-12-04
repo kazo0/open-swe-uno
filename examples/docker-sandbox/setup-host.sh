@@ -102,15 +102,21 @@ DOCKER_SANDBOX_RUN_ARGS="--network=$NETWORK --cpus=$cpus --memory=${mem}g --pids
 UNO_STUDIO_API_KEY=""
 EOF
 fi
+env_set() {
+  if grep -q "^$1=" "$APP/.env"; then
+    sed -i "s|^$1=.*|$1=\"$2\"|" "$APP/.env"
+  else
+    echo "$1=\"$2\"" >>"$APP/.env"
+  fi
+}
+env_unset() { ! grep -qE "^$1=[\"']?[^\"'[:space:]]" "$APP/.env"; }
+# Generated once and never replaced: a new key would leave every stored token unreadable.
+env_unset TOKEN_ENCRYPTION_KEY && env_set TOKEN_ENCRYPTION_KEY "$(openssl rand -base64 32 | tr '+/' '-_')"
+env_unset DASHBOARD_JWT_SECRET && env_set DASHBOARD_JWT_SECRET "$(openssl rand -hex 32)"
 if [ -n "$OPENSWE_URL" ]; then
-  # Browsers elsewhere on the LAN reach the dashboard and its API at this address, not localhost.
-  for key in DASHBOARD_BASE_URL DASHBOARD_API_BASE_URL; do
-    if grep -q "^$key=" "$APP/.env"; then
-      sed -i "s|^$key=.*|$key=\"$OPENSWE_URL\"|" "$APP/.env"
-    else
-      echo "$key=\"$OPENSWE_URL\"" >>"$APP/.env"
-    fi
-  done
+  # Browsers elsewhere reach the dashboard and its API at this address, not localhost.
+  env_set DASHBOARD_BASE_URL "$OPENSWE_URL"
+  env_set DASHBOARD_API_BASE_URL "$OPENSWE_URL"
 fi
 
 step "Sandbox network and firewall"
