@@ -90,11 +90,9 @@ as_service "cd '$APP' && export PATH='$node_dir/bin':\$PATH COREPACK_ENABLE_DOWN
 if [ ! -e "$APP/.env" ]; then
   cpus=$(( $(nproc) / 2 ))
   mem=$(( $(free -g | awk '/^Mem:/ {print $2}') * 2 / 5 ))
-  login=$(gh api user -q .login)
   install -m 600 -o "$SERVICE_USER" -g "$SERVICE_USER" /dev/stdin "$APP/.env" <<EOF
 # Fill in the rest from docs/DEVELOPMENT.md, step 5. With no GitHub App settings,
 # langgraph dev acts on GitHub as $SERVICE_USER's gh login, so add no GH_TOKEN here.
-ALLOWED_GITHUB_USERS="$login"
 SANDBOX_TYPE="docker"
 DOCKER_SANDBOX_IMAGE="$SANDBOX_IMAGE"
 DOCKER_SANDBOX_ENV="UNO_STUDIO_API_KEY"
@@ -113,6 +111,10 @@ env_unset() { ! grep -qE "^$1=[\"']?[^\"'[:space:]]" "$APP/.env"; }
 # Generated once and never replaced: a new key would leave every stored token unreadable.
 env_unset TOKEN_ENCRYPTION_KEY && env_set TOKEN_ENCRYPTION_KEY "$(openssl rand -base64 32 | tr '+/' '-_')"
 env_unset DASHBOARD_JWT_SECRET && env_set DASHBOARD_JWT_SECRET "$(openssl rand -hex 32)"
+# The person running this signs in and administers the dashboard; empty, nobody can.
+login=$(gh api user -q .login)
+env_unset ALLOWED_GITHUB_USERS && env_set ALLOWED_GITHUB_USERS "$login"
+env_unset CONFIGURED_ADMINS && env_set CONFIGURED_ADMINS "$login"
 if [ -n "$OPENSWE_URL" ]; then
   # Browsers elsewhere reach the dashboard and its API at this address, not localhost.
   env_set DASHBOARD_BASE_URL "$OPENSWE_URL"
