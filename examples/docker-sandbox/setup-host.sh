@@ -10,11 +10,17 @@
 # nothing needs to reach this machine from outside. Only with GitHub or Slack apps sending
 # webhooks, add NGROK_DOMAIN=<name>.ngrok-free.dev, or put your own tunnel in front of
 # port 2024 that passes only /webhooks/* (see examples/ngrok/webhooks-only.yml).
+#
+# The server listens on loopback only. OPENSWE_URL=http://<name>:2024 serves it to the LAN
+# at that address instead; anyone who reaches /auth/dev-login acts on GitHub as the gh login.
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
 : "${GH_TOKEN:?export GH_TOKEN and pass --preserve-env=GH_TOKEN to sudo}"
 : "${OPENSWE_REPO:?set OPENSWE_REPO to the Open SWE repository to run}"
 OPENSWE_REF=${OPENSWE_REF:-main}
+OPENSWE_URL=${OPENSWE_URL:-}
+LISTEN_HOST=127.0.0.1
+[ -z "$OPENSWE_URL" ] || LISTEN_HOST=0.0.0.0
 SERVICE_USER=${SERVICE_USER:-openswe}
 SANDBOX_IMAGE=${SANDBOX_IMAGE:-openswe-studiolive}
 SANDBOX_REPO=${SANDBOX_REPO:-unoplatform/studio.live}
@@ -93,6 +99,16 @@ DOCKER_SANDBOX_RUN_ARGS="--network=$NETWORK --cpus=$cpus --memory=${mem}g --pids
 UNO_STUDIO_API_KEY=""
 EOF
 fi
+if [ -n "$OPENSWE_URL" ]; then
+  # Browsers elsewhere on the LAN reach the dashboard and its API at this address, not localhost.
+  for key in DASHBOARD_BASE_URL DASHBOARD_API_BASE_URL; do
+    if grep -q "^$key=" "$APP/.env"; then
+      sed -i "s|^$key=.*|$key=\"$OPENSWE_URL\"|" "$APP/.env"
+    else
+      echo "$key=\"$OPENSWE_URL\"" >>"$APP/.env"
+    fi
+  done
+fi
 
 step "Sandbox network and firewall"
 docker network inspect "$NETWORK" >/dev/null 2>&1 ||
@@ -169,7 +185,7 @@ Requires=docker.service openswe-sandbox-firewall.service
 User=$SERVICE_USER
 WorkingDirectory=$APP
 ExecStartPre=/usr/bin/docker compose up -d --wait postgres
-ExecStart=$HOME_DIR/.local/bin/uv run langgraph dev --no-browser --no-reload --host 127.0.0.1 --port 2024 --n-jobs-per-worker 10
+ExecStart=$HOME_DIR/.local/bin/uv run langgraph dev --no-browser --no-reload --host $LISTEN_HOST --port 2024 --n-jobs-per-worker 10
 Restart=always
 RestartSec=5
 
@@ -227,7 +243,7 @@ docker run --rm --network "$NETWORK" --entrypoint bash "$SANDBOX_IMAGE" -c "
   ok=1
   getent hosts github.com >/dev/null || { echo 'FAIL: DNS'; ok=0; }
   curl -fsS -o /dev/null --max-time 10 https://github.com || { echo 'FAIL: https to github.com'; ok=0; }
-  for target in $lan_ip:22 $gateway:22 $lan_gw:80 $lan_gw:53; do
+  for target in $lan_ip:22 $lan_ip:2024 $gateway:22 $gateway:2024 $lan_gw:80 $lan_gw:53; do
     if timeout 3 bash -c \"</dev/tcp/\${target%:*}/\${target#*:}\" 2>/dev/null; then
       echo \"FAIL: reached \$target\"; ok=0
     fi
@@ -235,6 +251,9 @@ docker run --rm --network "$NETWORK" --entrypoint bash "$SANDBOX_IMAGE" -c "
   [ \$ok = 1 ] && echo 'sandbox reaches the internet, not this machine or the LAN'
   [ \$ok = 1 ]"
 
+sign_in="$OPENSWE_URL/auth/dev-login"
+[ -n "$OPENSWE_URL" ] ||
+  sign_in="ssh -L 2024:127.0.0.1:2024 <you>@$(hostname), then http://localhost:2024/auth/dev-login"
 cat <<EOF
 
 Done. Next:
@@ -243,7 +262,6 @@ Done. Next:
   3. sudo -u $SERVICE_USER -H ngrok config add-authtoken <token>   (only with NGROK_DOMAIN)
   4. sudo systemctl start openswe${NGROK_DOMAIN:+ openswe-tunnel}
   5. journalctl -fu openswe
-  6. From your own machine: ssh -L 2024:127.0.0.1:2024 <you>@$(hostname), then open
-     http://localhost:2024/auth/dev-login to sign in to the dashboard as that gh login.
+  6. Sign in to the dashboard as that gh login: $sign_in
 Update later: re-run this script, then sudo systemctl restart openswe.
 EOF
