@@ -1,0 +1,229 @@
+#!/usr/bin/env bash
+# Sets up an Ubuntu machine to run Open SWE unattended under `langgraph dev`, with
+# SANDBOX_TYPE=docker sandboxes on its own Docker Engine. Safe to re-run.
+#
+#   export GH_TOKEN=$(gh auth token)   # reads the Open SWE and sandbox repositories; never stored
+#   sudo --preserve-env=GH_TOKEN OPENSWE_REPO=https://github.com/<owner>/<repo> OPENSWE_REF=<branch> \
+#     NGROK_DOMAIN=<name>.ngrok-free.dev bash setup-host.sh
+#
+# NGROK_DOMAIN is optional; without it, put your own tunnel in front of port 2024 that
+# passes only /webhooks/* (see examples/ngrok/webhooks-only.yml).
+set -euo pipefail
+[ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
+: "${GH_TOKEN:?export GH_TOKEN and pass --preserve-env=GH_TOKEN to sudo}"
+: "${OPENSWE_REPO:?set OPENSWE_REPO to the Open SWE repository to run}"
+OPENSWE_REF=${OPENSWE_REF:-main}
+SERVICE_USER=${SERVICE_USER:-openswe}
+SANDBOX_IMAGE=${SANDBOX_IMAGE:-openswe-studiolive}
+SANDBOX_REPO=${SANDBOX_REPO:-unoplatform/studio.live}
+SUBNET=${SANDBOX_SUBNET:-172.30.0.0/24}
+HOME_DIR=/opt/$SERVICE_USER
+APP=$HOME_DIR/open-swe
+NETWORK=openswe-sandbox
+BRIDGE=br-openswe
+
+step() { printf '\n== %s\n' "$*"; }
+as_service() {
+  sudo -u "$SERVICE_USER" -H \
+    --preserve-env=GH_TOKEN,GIT_CONFIG_COUNT,GIT_CONFIG_KEY_0,GIT_CONFIG_VALUE_0,REPO,TAG \
+    bash -c "cd ~ && $1"
+}
+
+step "Disk"
+root_dev=$(findmnt -no SOURCE /)
+if vg=$(lvs --noheadings -o vg_name "$root_dev" 2>/dev/null | xargs) && [ -n "$vg" ]; then
+  free=$(vgs --noheadings --nosuffix --units g -o vg_free "$vg" | xargs)
+  df -h /
+  if [ "${free%%.*}" -ge 1 ]; then
+    read -rp "Volume group $vg has ${free}G unallocated. Grow / into all of it? [y/N] " answer || true
+    if [ "${answer:-}" = y ]; then lvextend -r -l +100%FREE "$root_dev"; fi
+  fi
+fi
+
+step "Packages"
+apt-get update -q
+apt-get install -y -q docker.io docker-buildx docker-compose-v2 git curl ca-certificates build-essential
+systemctl enable --now docker
+
+step "Service user $SERVICE_USER"
+id "$SERVICE_USER" >/dev/null 2>&1 ||
+  useradd --system --create-home --home-dir "$HOME_DIR" --shell /bin/bash "$SERVICE_USER"
+# Docker access is root on this machine; this user holds the server's secrets anyway.
+usermod -aG docker "$SERVICE_USER"
+[ -x "$HOME_DIR/.local/bin/uv" ] || as_service 'curl -LsSf https://astral.sh/uv/install.sh | sh'
+
+step "Open SWE at $APP ($OPENSWE_REF)"
+export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
+GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+export GIT_CONFIG_VALUE_0
+if [ -d "$APP/.git" ]; then
+  # Never `git clean` here: .langgraph_api holds every thread's state.
+  as_service "git -C '$APP' fetch -q origin '$OPENSWE_REF' && git -C '$APP' checkout -q -B '$OPENSWE_REF' FETCH_HEAD"
+else
+  as_service "git clone -q --branch '$OPENSWE_REF' '$OPENSWE_REPO' '$APP'"
+fi
+as_service "cd '$APP' && ~/.local/bin/uv sync -q"
+if [ ! -e "$APP/.env" ]; then
+  cpus=$(( $(nproc) / 2 ))
+  mem=$(( $(free -g | awk '/^Mem:/ {print $2}') * 2 / 5 ))
+  install -m 600 -o "$SERVICE_USER" -g "$SERVICE_USER" /dev/stdin "$APP/.env" <<EOF
+# Fill in the rest from docs/DEVELOPMENT.md, step 5. Never add GH_TOKEN here: under
+# langgraph dev an incomplete GitHub App setup falls back to the gh CLI's identity.
+SANDBOX_TYPE="docker"
+DOCKER_SANDBOX_IMAGE="$SANDBOX_IMAGE"
+DOCKER_SANDBOX_ENV="UNO_STUDIO_API_KEY"
+DOCKER_SANDBOX_RUN_ARGS="--network=$NETWORK --cpus=$cpus --memory=${mem}g --pids-limit=4096 -v openswe-nuget:/home/developer/.nuget/packages"
+UNO_STUDIO_API_KEY=""
+EOF
+fi
+
+step "Sandbox network and firewall"
+docker network inspect "$NETWORK" >/dev/null 2>&1 ||
+  docker network create --subnet "$SUBNET" -o com.docker.network.bridge.name="$BRIDGE" "$NETWORK"
+install -m 755 /dev/stdin /usr/local/sbin/openswe-sandbox-firewall <<EOF
+#!/bin/sh
+# Sandboxes reach the internet, never this machine, each other, or private networks.
+# INPUT covers this machine's own services on any of its addresses; DOCKER-USER covers
+# forwarded traffic. Docker's resolver looks names up from the host side, so DNS still works.
+set -e
+iptables -nL DOCKER-USER >/dev/null || { echo "no DOCKER-USER chain: is Docker using iptables?" >&2; exit 1; }
+rule() { iptables -C "\$@" 2>/dev/null || iptables -I "\$@"; }
+rule INPUT -i $BRIDGE -j DROP
+for net in 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 100.64.0.0/10; do
+  rule DOCKER-USER -i $BRIDGE -d "\$net" -j DROP
+done
+EOF
+cat >/etc/systemd/system/openswe-sandbox-firewall.service <<EOF
+[Unit]
+Description=Firewall rules for Open SWE sandboxes
+After=docker.service
+PartOf=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/openswe-sandbox-firewall
+
+[Install]
+WantedBy=docker.service
+EOF
+
+step "Nightly sandbox cleanup"
+install -m 755 /dev/stdin /usr/local/sbin/openswe-sandbox-cleanup <<'EOF'
+#!/bin/sh
+# Stops every sandbox, killing any command still running in one; the next command
+# restarts it. Removes sandboxes created (not idle) over a week ago, losing their
+# uncommitted work, and images a rebuild superseded.
+docker ps -q --filter label=openswe.sandbox=1 | xargs -r docker stop
+docker container prune -f --filter label=openswe.sandbox=1 --filter until=168h
+docker image prune -f
+EOF
+cat >/etc/systemd/system/openswe-sandbox-cleanup.service <<EOF
+[Unit]
+Description=Stop and prune Open SWE sandboxes
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/openswe-sandbox-cleanup
+EOF
+cat >/etc/systemd/system/openswe-sandbox-cleanup.timer <<EOF
+[Unit]
+Description=Nightly Open SWE sandbox cleanup
+
+[Timer]
+OnCalendar=*-*-* 04:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+EOF
+
+step "Server service"
+cat >/etc/systemd/system/openswe.service <<EOF
+[Unit]
+Description=Open SWE (langgraph dev)
+Wants=network-online.target
+After=network-online.target docker.service openswe-sandbox-firewall.service
+Requires=docker.service openswe-sandbox-firewall.service
+
+[Service]
+User=$SERVICE_USER
+WorkingDirectory=$APP
+ExecStartPre=/usr/bin/docker compose up -d --wait postgres
+ExecStart=$HOME_DIR/.local/bin/uv run langgraph dev --no-browser --no-reload --host 127.0.0.1 --port 2024 --n-jobs-per-worker 10
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+if [ -n "${NGROK_DOMAIN:-}" ]; then
+  step "ngrok tunnel"
+  domain=${NGROK_DOMAIN#https://}
+  domain=${domain%/}
+  if ! command -v ngrok >/dev/null; then
+    install -d /etc/apt/keyrings
+    curl -fsSL https://ngrok-agent.s3.amazonaws.com/ngrok.asc -o /etc/apt/keyrings/ngrok.asc
+    echo "deb [signed-by=/etc/apt/keyrings/ngrok.asc] https://ngrok-agent.s3.amazonaws.com bookworm main" \
+      >/etc/apt/sources.list.d/ngrok.list
+    apt-get update -q
+    apt-get install -y -q ngrok
+  fi
+  cat >/etc/systemd/system/openswe-tunnel.service <<EOF
+[Unit]
+Description=ngrok tunnel for Open SWE webhooks
+Wants=network-online.target
+After=network-online.target openswe.service
+
+[Service]
+User=$SERVICE_USER
+ExecStart=/usr/bin/ngrok http 2024 --url https://$domain --traffic-policy-file $APP/examples/ngrok/webhooks-only.yml --log stdout
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+EOF
+fi
+
+systemctl daemon-reload
+systemctl enable --now openswe-sandbox-firewall.service openswe-sandbox-cleanup.timer
+systemctl enable openswe.service
+if [ -n "${NGROK_DOMAIN:-}" ]; then systemctl enable openswe-tunnel.service; fi
+
+step "Sandbox image $SANDBOX_IMAGE"
+if docker image inspect "$SANDBOX_IMAGE" >/dev/null 2>&1; then
+  echo "present; rebuild with: sudo -u $SERVICE_USER -H --preserve-env=GH_TOKEN bash $APP/examples/docker-sandbox/build-image.sh"
+else
+  export REPO=$SANDBOX_REPO TAG=$SANDBOX_IMAGE
+  as_service "bash '$APP/examples/docker-sandbox/build-image.sh'"
+fi
+
+step "Checking the sandbox firewall"
+gateway=${SUBNET%.*}.1
+lan_ip=$(ip -4 route get 1.1.1.1 | awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}')
+lan_gw=$(ip -4 route show default | awk '{print $3; exit}')
+docker run --rm --network "$NETWORK" --entrypoint bash "$SANDBOX_IMAGE" -c "
+  ok=1
+  getent hosts github.com >/dev/null || { echo 'FAIL: DNS'; ok=0; }
+  curl -fsS -o /dev/null --max-time 10 https://github.com || { echo 'FAIL: https to github.com'; ok=0; }
+  for target in $lan_ip:22 $gateway:22 $lan_gw:80 $lan_gw:53; do
+    if timeout 3 bash -c \"</dev/tcp/\${target%:*}/\${target#*:}\" 2>/dev/null; then
+      echo \"FAIL: reached \$target\"; ok=0
+    fi
+  done
+  [ \$ok = 1 ] && echo 'sandbox reaches the internet, not this machine or the LAN'
+  [ \$ok = 1 ]"
+
+cat <<EOF
+
+Done. Next:
+  1. Fill in $APP/.env (docs/DEVELOPMENT.md, step 5), including UNO_STUDIO_API_KEY.
+  2. sudo -u $SERVICE_USER -H ngrok config add-authtoken <token>   (if using ngrok)
+  3. sudo systemctl start openswe${NGROK_DOMAIN:+ openswe-tunnel}
+  4. journalctl -fu openswe
+Update later: re-run this script, then sudo systemctl restart openswe.
+EOF
