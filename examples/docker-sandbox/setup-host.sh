@@ -4,10 +4,12 @@
 #
 #   export GH_TOKEN=$(gh auth token)   # reads the Open SWE and sandbox repositories; never stored
 #   sudo --preserve-env=GH_TOKEN OPENSWE_REPO=https://github.com/<owner>/<repo> OPENSWE_REF=<branch> \
-#     NGROK_DOMAIN=<name>.ngrok-free.dev bash setup-host.sh
+#     bash setup-host.sh
 #
-# NGROK_DOMAIN is optional; without it, put your own tunnel in front of port 2024 that
-# passes only /webhooks/* (see examples/ngrok/webhooks-only.yml).
+# With no GitHub App, the service user's own `gh` login is Open SWE's GitHub identity, and
+# nothing needs to reach this machine from outside. Only with GitHub or Slack apps sending
+# webhooks, add NGROK_DOMAIN=<name>.ngrok-free.dev, or put your own tunnel in front of
+# port 2024 that passes only /webhooks/* (see examples/ngrok/webhooks-only.yml).
 set -euo pipefail
 [ "$(id -u)" = 0 ] || { echo "run with sudo" >&2; exit 1; }
 : "${GH_TOKEN:?export GH_TOKEN and pass --preserve-env=GH_TOKEN to sudo}"
@@ -42,7 +44,7 @@ fi
 
 step "Packages"
 apt-get update -q
-apt-get install -y -q docker.io docker-buildx docker-compose-v2 git curl ca-certificates build-essential
+apt-get install -y -q docker.io docker-buildx docker-compose-v2 git gh curl xz-utils ca-certificates build-essential
 systemctl enable --now docker
 
 step "Service user $SERVICE_USER"
@@ -63,12 +65,27 @@ else
   as_service "git clone -q --branch '$OPENSWE_REF' '$OPENSWE_REPO' '$APP'"
 fi
 as_service "cd '$APP' && ~/.local/bin/uv sync -q"
+
+step "Dashboard"
+# The Node version the deployment image builds the dashboard with (langgraph.json).
+node_version=24.20.0
+case $(uname -m) in x86_64) node_arch=x64 ;; aarch64) node_arch=arm64 ;; *) echo "unsupported arch" >&2; exit 1 ;; esac
+node_dir=$HOME_DIR/.local/node-v$node_version
+[ -x "$node_dir/bin/node" ] ||
+  as_service "mkdir -p '$node_dir' && curl -fsSL https://nodejs.org/dist/v$node_version/node-v$node_version-linux-$node_arch.tar.xz | tar -xJ -C '$node_dir' --strip-components=1"
+as_service "cd '$APP' && export PATH='$node_dir/bin':\$PATH COREPACK_ENABLE_DOWNLOAD_PROMPT=0 &&
+  corepack pnpm install --frozen-lockfile --filter open-swe-dashboard... &&
+  corepack pnpm --filter open-swe-dashboard run build"
+# A failed prerender still exits 0, leaving a build the server won't serve.
+[ -f "$APP/ui/.output/public/_shell.html" ] || { echo "dashboard build has no _shell.html" >&2; exit 1; }
 if [ ! -e "$APP/.env" ]; then
   cpus=$(( $(nproc) / 2 ))
   mem=$(( $(free -g | awk '/^Mem:/ {print $2}') * 2 / 5 ))
+  login=$(gh api user -q .login)
   install -m 600 -o "$SERVICE_USER" -g "$SERVICE_USER" /dev/stdin "$APP/.env" <<EOF
-# Fill in the rest from docs/DEVELOPMENT.md, step 5. Never add GH_TOKEN here: under
-# langgraph dev an incomplete GitHub App setup falls back to the gh CLI's identity.
+# Fill in the rest from docs/DEVELOPMENT.md, step 5. With no GitHub App settings,
+# langgraph dev acts on GitHub as $SERVICE_USER's gh login, so add no GH_TOKEN here.
+ALLOWED_GITHUB_USERS="$login"
 SANDBOX_TYPE="docker"
 DOCKER_SANDBOX_IMAGE="$SANDBOX_IMAGE"
 DOCKER_SANDBOX_ENV="UNO_STUDIO_API_KEY"
@@ -222,8 +239,11 @@ cat <<EOF
 
 Done. Next:
   1. Fill in $APP/.env (docs/DEVELOPMENT.md, step 5), including UNO_STUDIO_API_KEY.
-  2. sudo -u $SERVICE_USER -H ngrok config add-authtoken <token>   (if using ngrok)
-  3. sudo systemctl start openswe${NGROK_DOMAIN:+ openswe-tunnel}
-  4. journalctl -fu openswe
+  2. sudo -u $SERVICE_USER -H gh auth login -s project   (Open SWE's GitHub identity)
+  3. sudo -u $SERVICE_USER -H ngrok config add-authtoken <token>   (only with NGROK_DOMAIN)
+  4. sudo systemctl start openswe${NGROK_DOMAIN:+ openswe-tunnel}
+  5. journalctl -fu openswe
+  6. From your own machine: ssh -L 2024:127.0.0.1:2024 <you>@$(hostname), then open
+     http://localhost:2024/auth/dev-login to sign in to the dashboard as that gh login.
 Update later: re-run this script, then sudo systemctl restart openswe.
 EOF
