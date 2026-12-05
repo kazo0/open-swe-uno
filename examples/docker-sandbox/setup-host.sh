@@ -69,7 +69,8 @@ GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$GH_TOKEN
 export GIT_CONFIG_VALUE_0
 if [ -d "$APP/.git" ]; then
   # Never `git clean` here: .langgraph_api holds every thread's state.
-  as_service "git -C '$APP' fetch -q origin '$OPENSWE_REF' && git -C '$APP' checkout -q -B '$OPENSWE_REF' FETCH_HEAD"
+  # From $OPENSWE_REPO, not origin, so a local clone or bundle can be deployed.
+  as_service "git -C '$APP' fetch -q '$OPENSWE_REPO' '$OPENSWE_REF' && git -C '$APP' checkout -q -B '$OPENSWE_REF' FETCH_HEAD"
 else
   as_service "git clone -q --branch '$OPENSWE_REF' '$OPENSWE_REPO' '$APP'"
 fi
