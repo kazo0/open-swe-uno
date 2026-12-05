@@ -105,16 +105,16 @@ How the docker sandbox works is in `docs/CUSTOMIZATION.md`, under "Docker sandbo
 
 ## Board automation
 
-The board is `steve-swe`, a private project in the unoplatform organization: https://github.com/orgs/unoplatform/projects/159 (project 159, owner `unoplatform`). Its items are issues in unoplatform repositories, so the factory's pull requests go there, as Steve. Its Status options are "Todo", "In Progress" and "Done", so anything put in "Todo" gets picked up. GitHub's built-in project workflows move an item to "Done" when its issue closes, which the pull request does when it merges.
+The board is `steve-swe`, a private project in the unoplatform organization: https://github.com/orgs/unoplatform/projects/159 (project 159, owner `unoplatform`). Its items are issues and pull requests in unoplatform repositories. The factory implements an issue and opens a pull request for it, as Steve; it reviews a pull request with the bundled `deep-pr-review` skill and submits the review as a comment, as Steve. Its Status options are "Todo", "In Progress" and "Done", so anything put in "Todo" gets picked up. GitHub's built-in project workflows move an item to "Done" when its issue closes, which the pull request does when it merges.
 
 Create it in the dashboard under Automations: a schedule trigger every 15 minutes. Prompt:
 
 ```
 Check GitHub project 159 owned by unoplatform with `gh project item-list 159 --owner unoplatform --format json`.
-Take the first item whose status is "Todo" and whose content is an issue. If there is none, stop and do nothing else.
+Take the first item whose status is "Todo" and whose content is an issue or a pull request. If there is none, stop and do nothing else.
 Claim it before anything else: set its Status to "In Progress" with `gh project item-edit`, so a later run doesn't pick it up again. Get the project id from `gh project view 159 --owner unoplatform --format json`, and the Status field and option ids from `gh project field-list 159 --owner unoplatform --format json`.
-Then implement the issue in its repository: read it and its comments, follow the repository's own agent instructions and skills, build, test, verify the app on Skia desktop with the uno-desktop-qa skill when the change is visible, and open a pull request that closes the issue.
-If you can't finish, comment on the issue with what's blocking and leave its Status at "In Progress", so it isn't retried every tick.
+If it is an issue, implement it in its repository: read it and its comments, follow the repository's own agent instructions and skills, build, test, verify the app on Skia desktop with the uno-desktop-qa skill when the change is visible, and open a pull request that closes the issue. If you can't finish, comment on the issue with what's blocking and leave its Status at "In Progress", so it isn't retried every tick.
+If it is a pull request, review it with the deep-pr-review skill and submit the review, then set its Status to "Done". If you can't finish, leave its Status at "In Progress" and don't comment on the pull request.
 ```
 
 "In Progress" therefore covers both work under way and a pull request waiting for review. A "Ready" column (an approval gate separate from "Todo") or an "In Review" column would split those, if wanted.
