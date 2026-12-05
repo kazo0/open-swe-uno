@@ -11,10 +11,10 @@ Run Open SWE as an autonomous software factory for Uno Platform apps, plus a spe
 ## Where things are
 
 - **Branch:** `feat/uno-factory-repo-skills` on the public fork `kazo0/open-swe-uno`, based on `pre-mda` at `cd0d164c9`: the last commit before the agent loop moved to Managed Deep Agents. Build on this line and plain `deepagents`, not on `main`.
-- **Deployed copy:** `/opt/openswe/open-swe`, owned by the `openswe` service user. Never edit it: `~/update-openswe.sh` resets it to the branch. Work in the clone at `~/src/open-swe-uno`, commit, then update; no push needed.
+- **Deployed copy:** `/opt/openswe/open-swe`, owned by the `openswe` service user. Never edit it: every update resets it to the branch. Work in the clone at `~/src/open-swe-uno`, commit, then update; no push needed.
 - **Service:** `openswe.service` runs `langgraph dev` on port 2024 (in-memory runtime, so its cron scheduler runs automations). Logs: `journalctl -u openswe`. Thread state lives in `/opt/openswe/open-swe/.langgraph_api`; never `git clean` it.
 - **Dashboard:** https://openswe.kazo0.duckdns.org, through a SWAG reverse proxy behind `.htpasswd`; then "sign in" is the passwordless dev login as the `gh` user. Port 2024 only accepts the proxy's address.
-- **Updating:** `~/update-openswe.sh` (as steve, not with sudo). It runs the clone's `setup-host.sh` with shelby's settings, deploying the clone's committed branch (pushed or not) through a git bundle, since the service user can't read `~steve`, then restarts the server. It first lists agent runs in progress and asks before going on, because a restart kills them and they never resume.
+- **Updating:** `examples/docker-sandbox/update-host.sh` from the clone (as steve, not with sudo; `~/update-openswe.sh` just calls it). It deploys the clone's checked-out branch, committed but pushed or not, through a git bundle, since the service user can't read `~steve`; reruns `setup-host.sh` with the settings in `~/.config/openswe/host.env`; and restarts the server. It first lists agent runs in progress and asks before going on, because a restart kills them and they never resume.
 
 ## What's on the branch
 
@@ -51,7 +51,7 @@ If it is an issue, implement it in its repository: read it and its comments, fol
 If it is a pull request, review it with the deep-pr-review skill and submit the review, then set its Status to "Done". If you can't finish, leave its Status at "In Progress" and don't comment on the pull request.
 ```
 
-A run killed by a restart leaves its item "In Progress" forever: move it back to "Todo" by hand. The killed run's thread also stays "busy" in `/threads/search` even after its run is cancelled, so judge runs in progress by each thread's latest run (as `~/update-openswe.sh` does).
+A run killed by a restart leaves its item "In Progress" forever: move it back to "Todo" by hand. The killed run's thread also stays "busy" in `/threads/search` even after its run is cancelled, so judge runs in progress by each thread's latest run (as `update-host.sh` does).
 
 ## State at handoff (2026-12-05, about 14:00 UTC)
 
