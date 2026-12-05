@@ -192,9 +192,10 @@ def fallback_model_id_for(primary_model_id: str) -> str | None:
     return None
 
 
-def is_gemini_3_family(model_id: str) -> bool:
+def uses_gemini_thinking_level(model_id: str) -> bool:
+    """Gemini 3 and later take ``thinking_level`` in place of a thinking budget."""
     model_name = model_id.split(":", 1)[-1]
-    return model_name.startswith("gemini-3")
+    return model_name.startswith(("gemini-3", "gemini-4"))
 
 
 def openai_reasoning_for(
@@ -298,7 +299,7 @@ def provider_model_kwargs(
         effort = anthropic_effort_for(profile_effort)
         if effort is not None:
             kwargs["effort"] = effort
-    elif model_id.startswith("google_genai:") and is_gemini_3_family(model_id):
+    elif model_id.startswith("google_genai:") and uses_gemini_thinking_level(model_id):
         thinking_level = google_thinking_level_for(profile_effort)
         if thinking_level is not None:
             kwargs["thinking_level"] = thinking_level

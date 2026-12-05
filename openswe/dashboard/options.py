@@ -77,6 +77,14 @@ SUPPORTED_MODELS: list[ModelOption] = [
         "supports_images": True,
     },
     {
+        "id": "google_genai:gemini-4-neon",
+        "label": "Gemini 4 Neon",
+        # Google also offers xhigh; langchain-google-genai stops at high.
+        "efforts": ["low", "medium", "high"],
+        "default_effort": "high",
+        "supports_images": True,
+    },
+    {
         "id": "fireworks:accounts/fireworks/models/kimi-k3",
         "label": "Kimi K3",
         # K3 always reasons and only accepts low/high/max — "medium" is rejected.
@@ -157,6 +165,7 @@ _PROFILE_CONTEXT_WINDOW_FALLBACKS: dict[str, int] = {
     "anthropic:claude-sonnet-5-5": 1_000_000,
     "anthropic:claude-haiku-5-5": 1_000_000,
     "fireworks:accounts/fireworks/models/kimi-k3": 1_048_576,
+    "google_genai:gemini-4-neon": 1_048_576,
 }
 
 
