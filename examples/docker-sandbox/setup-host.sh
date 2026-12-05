@@ -95,9 +95,11 @@ if [ ! -e "$APP/.env" ]; then
 # langgraph dev acts on GitHub as $SERVICE_USER's gh login, so add no GH_TOKEN here.
 SANDBOX_TYPE="docker"
 DOCKER_SANDBOX_IMAGE="$SANDBOX_IMAGE"
-DOCKER_SANDBOX_ENV="UNO_STUDIO_API_KEY"
+DOCKER_SANDBOX_ENV="UNO_STUDIO_API_KEY,AZURE_DEVOPS_EXT_PAT"
 DOCKER_SANDBOX_RUN_ARGS="--network=$NETWORK --cpus=$cpus --memory=${mem}g --pids-limit=4096 -v openswe-nuget:/home/developer/.nuget/packages"
 UNO_STUDIO_API_KEY=""
+# A read-only Azure DevOps PAT, as studio.live's dev container uses: \`az devops\` reads it.
+AZURE_DEVOPS_EXT_PAT=""
 EOF
 fi
 env_set() {
