@@ -121,6 +121,19 @@ if [ -n "$OPENSWE_URL" ]; then
   env_set DASHBOARD_API_BASE_URL "$OPENSWE_URL"
 fi
 
+step "Uno Platform skills"
+# The skills of the latest unoplatform/studio release, offered to every run; a
+# repository's own copy of one still wins. Each run of this script updates them.
+studio_tag=$(gh api repos/unoplatform/studio/releases/latest -q .tag_name)
+[[ $studio_tag =~ ^[A-Za-z0-9._-]+$ ]] || { echo "unexpected studio release tag: $studio_tag" >&2; exit 1; }
+skills_dir=$HOME_DIR/uno-skills
+as_service "rm -rf '$skills_dir.new' && mkdir '$skills_dir.new' &&
+  curl -fsSL https://codeload.github.com/unoplatform/studio/tar.gz/refs/tags/$studio_tag |
+    tar -xz --strip-components=2 -C '$skills_dir.new' --wildcards --no-wildcards-match-slash '*/skills/uno-*' &&
+  rm -rf '$skills_dir' && mv '$skills_dir.new' '$skills_dir'"
+env_set EXTRA_SKILLS_DIR "$skills_dir"
+echo "unoplatform/studio $studio_tag: $(ls "$skills_dir" | tr '\n' ' ')"
+
 step "Sandbox network and firewall"
 docker network inspect "$NETWORK" >/dev/null 2>&1 ||
   docker network create --subnet "$SUBNET" -o com.docker.network.bridge.name="$BRIDGE" "$NETWORK"

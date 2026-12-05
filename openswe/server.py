@@ -316,6 +316,7 @@ client = get_client()
 USER_SKILLS_ROUTE = "/skills/"
 ORGANIZATION_SKILLS_ROUTE = "/organization-skills/"
 BUNDLED_SKILLS_ROUTE = "/bundled-skills/"
+EXTRA_SKILLS_ROUTE = "/extra-skills/"
 BLOBS_ROUTE = "/blobs/"
 BUNDLED_SKILLS_DIR = Path(__file__).resolve().parent / "bundled_skills"
 DEEP_AGENT_TOOL_NAMES = {
@@ -1911,6 +1912,12 @@ async def build_agent(config: RunnableConfig, *, tool_surface: ToolSurface | Non
             skill_sources.insert(0, USER_SKILLS_ROUTE)
         # First, so a repository skill never shadows a personal, organization, or bundled one.
         skill_sources[:0] = repo_skill_sources(skills_repo)
+        if extra_skills_dir := ENV.EXTRA_SKILLS_DIR.optional():
+            skill_routes[EXTRA_SKILLS_ROUTE] = ReadOnlyBackend(
+                FilesystemBackend(root_dir=extra_skills_dir, virtual_mode=True)
+            )
+            # Before the repository's, so a repository's own copy of a skill wins.
+            skill_sources.insert(0, EXTRA_SKILLS_ROUTE)
         # Offloaded images live in PostgreSQL so they can be read without the sandbox.
         skill_routes[BLOBS_ROUTE] = StoreBackend(
             store=ThreadBlobs(thread_id),
