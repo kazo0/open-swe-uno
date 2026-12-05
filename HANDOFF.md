@@ -11,10 +11,10 @@ Run Open SWE as an autonomous software factory for Uno Platform apps, plus a spe
 ## Where things are
 
 - **Branch:** `feat/uno-factory-repo-skills` on the public fork `kazo0/open-swe-uno`, based on `pre-mda` at `cd0d164c9`: the last commit before the agent loop moved to Managed Deep Agents. Build on this line and plain `deepagents`, not on `main`.
-- **Deployed copy:** `/opt/openswe/open-swe`, owned by the `openswe` service user. Never edit it: `~/update-openswe.sh` resets it to the branch. Work in your own clone, push, then update.
+- **Deployed copy:** `/opt/openswe/open-swe`, owned by the `openswe` service user. Never edit it: `~/update-openswe.sh` resets it to the branch. Work in the clone at `~/src/open-swe-uno`, commit, then update; no push needed.
 - **Service:** `openswe.service` runs `langgraph dev` on port 2024 (in-memory runtime, so its cron scheduler runs automations). Logs: `journalctl -u openswe`. Thread state lives in `/opt/openswe/open-swe/.langgraph_api`; never `git clean` it.
 - **Dashboard:** https://openswe.kazo0.duckdns.org, through a SWAG reverse proxy behind `.htpasswd`; then "sign in" is the passwordless dev login as the `gh` user. Port 2024 only accepts the proxy's address.
-- **Updating:** `~/update-openswe.sh` (as steve, not with sudo). It fetches `setup-host.sh` from the branch's latest commit, re-runs it with shelby's settings, and restarts the server. It first lists agent runs in progress and asks before going on, because a restart kills them and they never resume.
+- **Updating:** `~/update-openswe.sh` (as steve, not with sudo). It runs the clone's `setup-host.sh` with shelby's settings, deploying the clone's committed branch (pushed or not) through a git bundle, since the service user can't read `~steve`, then restarts the server. It first lists agent runs in progress and asks before going on, because a restart kills them and they never resume.
 
 ## What's on the branch
 
