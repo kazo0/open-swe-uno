@@ -296,5 +296,5 @@ Done. Next:
   4. sudo systemctl start openswe${NGROK_DOMAIN:+ openswe-tunnel}
   5. journalctl -fu openswe
   6. Sign in to the dashboard as that gh login: $sign_in
-Update later: re-run this script, then sudo systemctl restart openswe.
+Update later: update-host.sh from your clone of the branch.
 EOF
