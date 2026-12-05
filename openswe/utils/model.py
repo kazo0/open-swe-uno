@@ -2,7 +2,7 @@ from typing import Any, Literal, TypedDict, Unpack, cast
 
 from langchain.chat_models import init_chat_model
 
-from openswe.config import ENV
+from openswe.config import ENV, EnvVar
 from openswe.dashboard.options import DEFAULT_MODEL_ID, model_profile_with_context_override
 from openswe.utils.gateway import gateway_env_default, gateway_overrides
 from openswe.utils.openai_oauth import (
@@ -12,6 +12,14 @@ from openswe.utils.openai_oauth import (
 
 OPENAI_RESPONSES_WS_BASE_URL = "wss://api.openai.com/v1"
 BASETEN_BASE_URL = "https://inference.baseten.co/v1"
+KIMI_CODE_BASE_URL = "https://api.kimi.com/coding/"
+
+# Providers served through another provider's client: (client, base URL, API key).
+_COMPATIBLE_PROVIDERS: dict[str, tuple[str, str, EnvVar]] = {
+    "baseten": ("openai", BASETEN_BASE_URL, ENV.BASETEN_API_KEY),
+    # A Kimi Code membership key, on Kimi's Anthropic-compatible endpoint.
+    "kimi": ("anthropic", KIMI_CODE_BASE_URL, ENV.KIMI_API_KEY),
+}
 
 # Anthropic SDK default is 2; a 529 burst can outlive that. Bump to give the
 # primary provider a fair chance before the fallback middleware kicks in.
@@ -29,6 +37,7 @@ _TIMEOUT_PROVIDER_PREFIXES = (
     "baseten:",
     "google_genai:",
     "fireworks:",
+    "kimi:",
 )
 
 
@@ -144,14 +153,16 @@ def make_model(model_id: str, *, use_gateway: bool | None = None, **kwargs: Unpa
         _coerce_openai_chat_completions_kwargs(model_kwargs)
 
     init_model_id = model_id
-    if model_id.startswith("baseten:"):
-        init_model_id = model_id.split(":", 1)[1]
-        model_kwargs["model_provider"] = "openai"
+    provider, _, model_name = model_id.partition(":")
+    if provider in _COMPATIBLE_PROVIDERS:
+        client, base_url, key = _COMPATIBLE_PROVIDERS[provider]
+        init_model_id = model_name
+        model_kwargs["model_provider"] = client
         if not gateway_applied:
-            api_key = ENV.BASETEN_API_KEY.optional()
+            api_key = key.optional()
             if not api_key:
-                raise ValueError("BASETEN_API_KEY is required when Gateway routing is disabled")
-            model_kwargs["base_url"] = BASETEN_BASE_URL
+                raise ValueError(f"{key.name} is required when Gateway routing is disabled")
+            model_kwargs["base_url"] = base_url
             model_kwargs["api_key"] = api_key
 
     profile_override = model_profile_with_context_override(model_id)
@@ -331,5 +342,7 @@ def validate_local_dev_llm_config() -> None:
         raise ValueError(f"GOOGLE_API_KEY is required for configured model {model_id}")
     elif model_id.startswith("groq:") and not ENV.GROQ_API_KEY.optional():
         raise ValueError(f"GROQ_API_KEY is required for configured model {model_id}")
+    elif model_id.startswith("kimi:") and not ENV.KIMI_API_KEY.optional():
+        raise ValueError(f"KIMI_API_KEY is required for configured model {model_id}")
     elif model_id.startswith("fireworks:") and not ENV.FIREWORKS_API_KEY.optional():
         raise ValueError(f"FIREWORKS_API_KEY is required for configured model {model_id}")

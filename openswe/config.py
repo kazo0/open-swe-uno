@@ -386,6 +386,7 @@ ENV.var("GOOGLE_API_KEY", "Google AI API key.", secret=True)
 ENV.var("GROQ_API_KEY", "Groq API key.", secret=True)
 ENV.var("FIREWORKS_API_KEY", "Fireworks API key.", secret=True)
 ENV.var("BASETEN_API_KEY", "Baseten API key.", secret=True)
+ENV.var("KIMI_API_KEY", "Kimi Code membership API key.", secret=True)
 ENV.var("LLM_MODEL_ID", "Default model in provider:model form.")
 ENV.var(
     "LLM_REASONING_EFFORT",

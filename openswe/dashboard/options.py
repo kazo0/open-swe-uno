@@ -84,6 +84,14 @@ SUPPORTED_MODELS: list[ModelOption] = [
         "default_effort": "high",
         "supports_images": False,
     },
+    {
+        "id": "kimi:k3",
+        "label": "Kimi K3 (Kimi Code)",
+        # Kimi Code's endpoint takes no effort setting; K3 always reasons.
+        "efforts": ["high"],
+        "default_effort": "high",
+        "supports_images": False,
+    },
 ]
 
 SUPPORTED_MODEL_IDS: frozenset[str] = frozenset(m["id"] for m in SUPPORTED_MODELS)
